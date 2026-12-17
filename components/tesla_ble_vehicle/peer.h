@@ -9,13 +9,10 @@
 #include <set>
 #include <string>
 
-#include "mbedtls/ctr_drbg.h"
-#include "mbedtls/ecdh.h"
-#include "mbedtls/pk.h"
-#include "mbedtls/sha1.h"
 #include "signatures.pb.h"
 #include "universal_message.pb.h"
 #include "defs.h"
+#include "tb_crypto.h"
 
 namespace TeslaBLE
 {
@@ -25,15 +22,11 @@ namespace TeslaBLE
 
   public:
     Peer(UniversalMessage_Domain domain,
-         std::shared_ptr<mbedtls_pk_context> private_key_context,
-         std::shared_ptr<mbedtls_ecdh_context> ecdh_context,
-         std::shared_ptr<mbedtls_ctr_drbg_context> drbg_context,
+         std::shared_ptr<PrivateKey> private_key,
          const std::string& vin = "")
         : domain(domain),
           vin_(vin),
-          private_key_context_(private_key_context),
-          ecdh_context_(ecdh_context),
-          drbg_context_(drbg_context)
+          private_key_(private_key)
     {
     }
 
@@ -56,10 +49,6 @@ namespace TeslaBLE
     void setIsValid(bool is_valid);
     void setTimeZero(uint32_t time_zero);
     void setVIN(const std::string& vin) { vin_ = vin; }
-    void setPrivateKeyContext(std::shared_ptr<mbedtls_pk_context> private_key_context)
-    {
-      this->private_key_context_ = private_key_context;
-    }
 
     // Existing complex operations
     int loadTeslaKey(
@@ -124,9 +113,7 @@ namespace TeslaBLE
     std::map<uint32_t, std::set<uint32_t>> response_counters_;  // request_id -> set of used counters
 
     pb_byte_t shared_secret_sha1_[SHARED_KEY_SIZE_BYTES];
-    std::shared_ptr<mbedtls_pk_context> private_key_context_;
-    std::shared_ptr<mbedtls_ecdh_context> ecdh_context_;
-    std::shared_ptr<mbedtls_ctr_drbg_context> drbg_context_;
+    std::shared_ptr<PrivateKey> private_key_;
   };
 
 } // namespace TeslaBLE

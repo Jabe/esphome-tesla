@@ -4,14 +4,11 @@
 #include <memory>     // Add this for std::shared_ptr
 #include <functional> // Add this for std::function
 
-#include "mbedtls/ctr_drbg.h"
-#include "mbedtls/ecdh.h"
-#include "mbedtls/pk.h"
-#include "mbedtls/sha1.h"
 #include <chrono>
 
 #include "defs.h"
 #include "peer.h"
+#include "tb_crypto.h"
 #include "car_server.pb.h"
 #include "universal_message.pb.h"
 #include "vcsec.pb.h"
@@ -32,33 +29,12 @@ namespace TeslaBLE
 
   public:
     Client()
-        : private_key_context_(std::make_unique<mbedtls_pk_context>()),
-          ecdh_context_(std::make_unique<mbedtls_ecdh_context>()),
-          drbg_context_(std::make_unique<mbedtls_ctr_drbg_context>()),
+        : private_key_(std::make_shared<PrivateKey>()),
           session_vcsec_(std::make_unique<Peer>(
-              UniversalMessage_Domain_DOMAIN_VEHICLE_SECURITY,
-              private_key_context_,
-              ecdh_context_,
-              drbg_context_)),
+              UniversalMessage_Domain_DOMAIN_VEHICLE_SECURITY, private_key_)),
           session_infotainment_(std::make_unique<Peer>(
-              UniversalMessage_Domain_DOMAIN_INFOTAINMENT,
-              private_key_context_,
-              ecdh_context_,
-              drbg_context_))
+              UniversalMessage_Domain_DOMAIN_INFOTAINMENT, private_key_))
     {
-      mbedtls_pk_init(private_key_context_.get());
-      mbedtls_ecdh_init(ecdh_context_.get());
-      mbedtls_ctr_drbg_init(drbg_context_.get());
-    }
-
-    ~Client()
-    {
-      if (private_key_context_)
-        mbedtls_pk_free(private_key_context_.get());
-      if (ecdh_context_)
-        mbedtls_ecdh_free(ecdh_context_.get());
-      if (drbg_context_)
-        mbedtls_ctr_drbg_free(drbg_context_.get());
     }
 
     int createPrivateKey();
@@ -211,9 +187,7 @@ namespace TeslaBLE
     }
 
   protected:
-    std::shared_ptr<mbedtls_pk_context> private_key_context_;
-    std::shared_ptr<mbedtls_ecdh_context> ecdh_context_;
-    std::shared_ptr<mbedtls_ctr_drbg_context> drbg_context_;
+    std::shared_ptr<PrivateKey> private_key_;
     std::unique_ptr<Peer> session_vcsec_;
     std::unique_ptr<Peer> session_infotainment_;
     UniversalMessage_RoutableMessage universal_message_;
@@ -221,8 +195,8 @@ namespace TeslaBLE
     CarServer_Action action_message_;
 
     unsigned char public_key_id_[4];
-    unsigned char public_key_[MBEDTLS_ECP_MAX_BYTES];
-    size_t public_key_size_;
+    unsigned char public_key_[EC_PUBLIC_KEY_SIZE];
+    size_t public_key_size_ = 0;
     pb_byte_t connectionID[16];
     const char *VIN = "";
 

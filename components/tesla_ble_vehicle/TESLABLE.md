@@ -17,3 +17,9 @@ of an external component. Nanopb stays an external dependency, declared in
   `esp_fill_random()` instead of an unseeded `rand()`.
 - `client.cpp`: the metadata buffer for signing infotainment requests is 256
   bytes instead of 56, which the metadata overran.
+- `tb_crypto.cpp/.h` (new, not from the library): all mbedTLS calls of
+  `client.cpp` and `peer.cpp` live here, with one branch for mbedTLS 3
+  (ESP-IDF 5) and one for mbedTLS 4 / PSA Crypto (ESP-IDF 6, ESPHome 2026.12).
+  The private key keeps its SEC1 PEM format in NVS.
+- `peer.cpp`: a response whose AES-GCM tag does not match is reported once in
+  the log. The original never compared the tag; the response is still used.

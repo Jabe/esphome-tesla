@@ -1,6 +1,11 @@
 #include "tesla_ble_listener.h"
 #include "esphome/core/log.h"
-#include "mbedtls/sha1.h"
+#include <mbedtls/build_info.h>
+#if MBEDTLS_VERSION_MAJOR >= 4
+#include <psa/crypto.h>
+#else
+#include <mbedtls/sha1.h>
+#endif
 #include <string>
 #include <cinttypes>
 
@@ -20,7 +25,12 @@ namespace esphome
 
       unsigned char vin_sha1[20];
       size_t vin_length = 17; // Assuming standard VIN length
+#if MBEDTLS_VERSION_MAJOR >= 4
+      size_t sha1_length = 0;
+      int return_code = psa_hash_compute(PSA_ALG_SHA_1, (const uint8_t *)vin, vin_length, vin_sha1, sizeof(vin_sha1), &sha1_length);
+#else
       int return_code = mbedtls_sha1((const unsigned char *)vin, vin_length, vin_sha1);
+#endif
       if (return_code != 0)
       {
         ESP_LOGE(TAG, "Failed to calculate SHA1 of VIN");

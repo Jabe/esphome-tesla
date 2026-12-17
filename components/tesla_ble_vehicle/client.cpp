@@ -1,9 +1,3 @@
-// https://github.com/platformio/platform-espressif32/issues/957
-// specifically set when compiling with ESP-IDF
-#ifdef ESP_PLATFORM
-#define MBEDTLS_CONFIG_FILE "mbedtls/esp_config.h"
-#endif
-
 #include <string>
 
 #include <chrono>
@@ -14,13 +8,6 @@
 #include <esp_random.h>
 #include <iomanip>
 //#include <esphome/core/helpers.h>
-#include <mbedtls/ctr_drbg.h>
-#include <mbedtls/ecdh.h>
-#include <mbedtls/entropy.h>
-#include <mbedtls/error.h>
-#include <mbedtls/gcm.h>
-#include <mbedtls/pk.h>
-#include <mbedtls/sha1.h>
 #include <pb_decode.h>
 #include <pb_encode.h>
 #include <sstream>
@@ -81,41 +68,10 @@ namespace TeslaBLE
    */
   int Client::createPrivateKey()
   {
-    mbedtls_entropy_context entropy_context;
-    mbedtls_entropy_init(&entropy_context);
-
-    // Use existing shared pointers, don't create new ones
-    mbedtls_pk_free(private_key_context_.get());
-    mbedtls_pk_init(private_key_context_.get());
-
-    mbedtls_ctr_drbg_free(drbg_context_.get());
-    mbedtls_ctr_drbg_init(drbg_context_.get());
-
-    int return_code = mbedtls_ctr_drbg_seed(drbg_context_.get(), mbedtls_entropy_func,
-                                            &entropy_context, nullptr, 0);
+    int return_code = this->private_key_->generate();
     if (return_code != 0)
     {
-      LOG_ERROR("Last error was: -0x%04x", (unsigned int)-return_code);
-      return TeslaBLE_Status_E_ERROR_INTERNAL;
-    }
-
-    return_code = mbedtls_pk_setup(
-        private_key_context_.get(),
-        mbedtls_pk_info_from_type((mbedtls_pk_type_t)MBEDTLS_PK_ECKEY));
-
-    if (return_code != 0)
-    {
-      LOG_ERROR("Last error was: -0x%04x", (unsigned int)-return_code);
-      return TeslaBLE_Status_E_ERROR_INTERNAL;
-    }
-
-    return_code = mbedtls_ecp_gen_key(
-        MBEDTLS_ECP_DP_SECP256R1, mbedtls_pk_ec(*private_key_context_.get()),
-        mbedtls_ctr_drbg_random, drbg_context_.get());
-
-    if (return_code != 0)
-    {
-      LOG_ERROR("Last error was: -0x%04x", (unsigned int)-return_code);
+      LOG_ERROR("Failed to generate private key: %d", return_code);
       return TeslaBLE_Status_E_ERROR_INTERNAL;
     }
 
@@ -125,47 +81,22 @@ namespace TeslaBLE
   int Client::loadPrivateKey(const uint8_t *private_key_buffer,
                              size_t private_key_length)
   {
-    mbedtls_entropy_context entropy_context;
-    mbedtls_entropy_init(&entropy_context);
-
-    // Use existing shared pointers, don't create new ones
-    mbedtls_pk_free(private_key_context_.get());
-    mbedtls_pk_init(private_key_context_.get());
-
-    mbedtls_ctr_drbg_free(drbg_context_.get());
-    mbedtls_ctr_drbg_init(drbg_context_.get());
-
-    int return_code = mbedtls_ctr_drbg_seed(drbg_context_.get(), mbedtls_entropy_func,
-                                            &entropy_context, nullptr, 0);
+    int return_code = this->private_key_->load(private_key_buffer, private_key_length);
     if (return_code != 0)
     {
-      LOG_ERROR("Last error was: -0x%04x", (unsigned int)-return_code);
+      LOG_ERROR("Failed to parse private key: %d", return_code);
       return TeslaBLE_Status_E_ERROR_INTERNAL;
     }
-
-    pb_byte_t password[0];
-    return_code = mbedtls_pk_parse_key(
-        private_key_context_.get(), private_key_buffer, private_key_length,
-        password, 0, mbedtls_ctr_drbg_random, drbg_context_.get());
-
-    if (return_code != 0)
-    {
-      LOG_ERROR("Last error was: -0x%04x", (unsigned int)-return_code);
-      return TeslaBLE_Status_E_ERROR_INTERNAL;
-    }
-
-    session_vcsec_->setPrivateKeyContext(private_key_context_);
-    session_infotainment_->setPrivateKeyContext(private_key_context_);
 
     return this->generatePublicKey();
   }
 
   int Client::getPrivateKey(pb_byte_t *output_buffer, size_t output_buffer_length, size_t *output_length)
   {
-    int return_code = mbedtls_pk_write_key_pem(private_key_context_.get(), output_buffer, output_buffer_length);
+    int return_code = this->private_key_->writePem(output_buffer, output_buffer_length);
     if (return_code != 0)
     {
-      LOG_ERROR("Failed to write private key");
+      LOG_ERROR("Failed to write private key: %d", return_code);
       return TeslaBLE_Status_E_ERROR_INTERNAL;
     }
     *output_length = strlen((char *)output_buffer) + 1;
@@ -184,15 +115,11 @@ namespace TeslaBLE
 
   int Client::generatePublicKey()
   {
-    int return_code = mbedtls_ecp_point_write_binary(
-        &mbedtls_pk_ec(*private_key_context_.get())->private_grp,
-        &mbedtls_pk_ec(*private_key_context_.get())->private_Q,
-        MBEDTLS_ECP_PF_UNCOMPRESSED, &this->public_key_size_, this->public_key_,
-        sizeof(this->public_key_));
-
+    int return_code = this->private_key_->writePublicKey(this->public_key_, sizeof(this->public_key_),
+                                                         &this->public_key_size_);
     if (return_code != 0)
     {
-      LOG_ERROR("Last error was: -0x%04x", (unsigned int)-return_code);
+      LOG_ERROR("Failed to write public key: %d", return_code);
       return TeslaBLE_Status_E_ERROR_INTERNAL;
     }
     return this->GenerateKeyId();
@@ -200,11 +127,11 @@ namespace TeslaBLE
 
   int Client::GenerateKeyId()
   {
-    pb_byte_t buffer[20];
-    int return_code = mbedtls_sha1(this->public_key_, this->public_key_size_, buffer);
+    pb_byte_t buffer[SHA1_SIZE];
+    int return_code = sha1(this->public_key_, this->public_key_size_, buffer);
     if (return_code != 0)
     {
-      LOG_ERROR("SHA1 KeyId hash error: -0x%04x", (unsigned int)-return_code);
+      LOG_ERROR("SHA1 KeyId hash error: %d", return_code);
       return TeslaBLE_Status_E_ERROR_INTERNAL;
     }
 
@@ -249,7 +176,7 @@ namespace TeslaBLE
                                     size_t *output_length)
   {
     // printf("Building whitelist message\n");
-    if (!mbedtls_pk_can_do(this->private_key_context_.get(), MBEDTLS_PK_ECKEY))
+    if (!this->private_key_->isInitialized())
     {
       LOG_ERROR("[buildWhiteListMessage] Private key is not initialized");
       return TeslaBLE_Status_E_ERROR_PRIVATE_KEY_NOT_INITIALIZED;
