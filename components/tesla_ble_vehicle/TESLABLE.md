@@ -23,3 +23,7 @@ of an external component. Nanopb stays an external dependency, declared in
   The private key keeps its SEC1 PEM format in NVS.
 - `peer.cpp`: a response whose AES-GCM tag does not match is reported once in
   the log. The original never compared the tag; the response is still used.
+- `peer.cpp`, `client.cpp`: the metadata for verifying an encrypted response
+  follows `responseMetadata` in Tesla's vehicle-command: no epoch and no
+  expiry, counter and flags of the response, and the VIN, which the sessions
+  never received before.

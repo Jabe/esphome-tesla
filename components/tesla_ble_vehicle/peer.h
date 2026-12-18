@@ -63,10 +63,18 @@ namespace TeslaBLE
         uint32_t expires_at,
         pb_byte_t *output_buffer,
         size_t *output_length,
-        uint32_t flags = 0,
-        const pb_byte_t* request_hash = nullptr,
-        size_t request_hash_length = 0,
-        uint32_t fault = 0) const;
+        uint32_t flags = 0) const;
+
+    // Metadata the car authenticates a response with (vehicle-command: responseMetadata)
+    int ConstructResponseADBuffer(
+        uint32_t counter,
+        uint32_t flags,
+        const pb_byte_t *request_hash,
+        size_t request_hash_length,
+        uint32_t fault,
+        pb_byte_t *output_buffer,
+        size_t output_buffer_size,
+        size_t *output_length) const;
 
     // Existing encryption method
     int Encrypt(
@@ -89,6 +97,7 @@ namespace TeslaBLE
         size_t input_length,
         const pb_byte_t* nonce,
         pb_byte_t* tag,
+        uint32_t counter,
         const pb_byte_t* request_hash,
         size_t request_hash_length,
         uint32_t flags,

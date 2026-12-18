@@ -35,6 +35,9 @@ namespace TeslaBLE
   void Client::setVIN(const char *vin)
   {
     this->VIN = vin;
+    // The sessions need it for the metadata of encrypted responses.
+    this->session_vcsec_->setVIN(vin);
+    this->session_infotainment_->setVIN(vin);
   }
   void Client::setConnectionID(const pb_byte_t *connection_id)
   {
@@ -294,6 +297,7 @@ namespace TeslaBLE
                                             Signatures_SignatureData *signature_data,
                                             pb_size_t which_sub_sigData,
                                             UniversalMessage_MessageFault_E signed_message_fault,
+                                            uint32_t flags,
                                             CarServer_Response *output)
   {
     // If encrypted, decrypt the payload
@@ -319,9 +323,10 @@ namespace TeslaBLE
               input_buffer->size,
               signature_data->sig_type.AES_GCM_Response_data.nonce,
               signature_data->sig_type.AES_GCM_Response_data.tag,
+              signature_data->sig_type.AES_GCM_Response_data.counter,
               this->last_request_hash_,
               this->last_request_hash_length_,
-              UniversalMessage_Flags_FLAG_ENCRYPT_RESPONSE,
+              flags,
               signed_message_fault,
               decrypt_buffer.bytes,
               sizeof(decrypt_buffer.bytes),

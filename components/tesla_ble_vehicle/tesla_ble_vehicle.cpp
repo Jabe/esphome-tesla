@@ -879,9 +879,12 @@ namespace esphome
 
         case UniversalMessage_Domain_DOMAIN_INFOTAINMENT:
         {
-          UniversalMessage_MessageFault_E fault = UniversalMessage_MessageFault_E_MESSAGEFAULT_ERROR_NONE;
+          // Fault and flags are part of what the car authenticates the response with.
+          UniversalMessage_MessageFault_E fault = read_queue_message_.has_signedMessageStatus
+                                                      ? read_queue_message_.signedMessageStatus.signed_message_fault
+                                                      : UniversalMessage_MessageFault_E_MESSAGEFAULT_ERROR_NONE;
           static_carserver_response_ = CarServer_Response_init_default;
-          int return_code = tesla_ble_client_->parsePayloadCarServerResponse(&read_queue_message_.payload.protobuf_message_as_bytes, &read_queue_message_.sub_sigData.signature_data, 1, fault, &static_carserver_response_);
+          int return_code = tesla_ble_client_->parsePayloadCarServerResponse(&read_queue_message_.payload.protobuf_message_as_bytes, &read_queue_message_.sub_sigData.signature_data, 1, fault, read_queue_message_.flags, &static_carserver_response_);
           if (return_code != 0)
           {
             ESP_LOGE(TAG, "Failed to parse incoming message");

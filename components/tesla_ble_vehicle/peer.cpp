@@ -163,10 +163,7 @@ namespace TeslaBLE
       uint32_t expires_at,
       pb_byte_t *output_buffer,
       size_t *output_length,
-      uint32_t flags,
-      const pb_byte_t* request_hash,
-      size_t request_hash_length,
-      uint32_t fault) const
+      uint32_t flags) const
   {
     size_t index = 0;
 
@@ -209,8 +206,7 @@ namespace TeslaBLE
     output_buffer[index++] = (this->counter_ >> 8) & 0xFF;
     output_buffer[index++] = this->counter_ & 0xFF;
 
-    if (flags > 0 || signature_type == Signatures_SignatureType_SIGNATURE_TYPE_AES_GCM_RESPONSE) {
-      // Flags (always included for responses, don't include for request)
+    if (flags > 0) {
       // For backwards compatibility, message flags are only explicitly added to
       // the metadata hash if at least one of them is set. (If a MITM
       // clears these bits, the hashes will not match, as desired).
@@ -222,26 +218,66 @@ namespace TeslaBLE
       output_buffer[index++] = flags & 0xFF;
     }
 
-    if (signature_type == Signatures_SignatureType_SIGNATURE_TYPE_AES_GCM_RESPONSE)
-    {
-      // Request hash
-      if (request_hash != nullptr && request_hash_length > 0) {
-        output_buffer[index++] = Signatures_Tag_TAG_REQUEST_HASH;
-        output_buffer[index++] = request_hash_length;
-        memcpy(output_buffer + index, request_hash, request_hash_length);
-        index += request_hash_length;
-      }
+    // Terminal byte
+    output_buffer[index++] = Signatures_Tag_TAG_END;
 
-      // Fault (for responses)
-      output_buffer[index++] = Signatures_Tag_TAG_FAULT;
-      output_buffer[index++] = 0x04;
-      output_buffer[index++] = (fault >> 24) & 0xFF;
-      output_buffer[index++] = (fault >> 16) & 0xFF;
-      output_buffer[index++] = (fault >> 8) & 0xFF;
-      output_buffer[index++] = fault & 0xFF;
+    *output_length = index;
+    return 0;
+  }
+
+  int Peer::ConstructResponseADBuffer(
+      uint32_t counter,
+      uint32_t flags,
+      const pb_byte_t *request_hash,
+      size_t request_hash_length,
+      uint32_t fault,
+      pb_byte_t *output_buffer,
+      size_t output_buffer_size,
+      size_t *output_length) const
+  {
+    // Unlike a request: no epoch and no expiry, the counter and the flags are
+    // those of the response, and the flags are present even when zero.
+    const size_t vin_length = this->vin_.size();
+    if (request_hash == nullptr || request_hash_length > 255 || vin_length > 255 ||
+        3 + 3 + 2 + vin_length + 6 + 6 + 2 + request_hash_length + 6 + 1 > output_buffer_size)
+    {
+      return TeslaBLE_Status_E_ERROR_DECRYPT;
     }
 
-    // Terminal byte
+    size_t index = 0;
+    auto add_uint32 = [&](pb_byte_t tag, uint32_t value)
+    {
+      output_buffer[index++] = tag;
+      output_buffer[index++] = 0x04;
+      output_buffer[index++] = (value >> 24) & 0xFF;
+      output_buffer[index++] = (value >> 16) & 0xFF;
+      output_buffer[index++] = (value >> 8) & 0xFF;
+      output_buffer[index++] = value & 0xFF;
+    };
+
+    output_buffer[index++] = Signatures_Tag_TAG_SIGNATURE_TYPE;
+    output_buffer[index++] = 0x01;
+    output_buffer[index++] = Signatures_SignatureType_SIGNATURE_TYPE_AES_GCM_RESPONSE;
+
+    output_buffer[index++] = Signatures_Tag_TAG_DOMAIN;
+    output_buffer[index++] = 0x01;
+    output_buffer[index++] = this->domain;
+
+    output_buffer[index++] = Signatures_Tag_TAG_PERSONALIZATION;
+    output_buffer[index++] = vin_length;
+    memcpy(output_buffer + index, this->vin_.data(), vin_length);
+    index += vin_length;
+
+    add_uint32(Signatures_Tag_TAG_COUNTER, counter);
+    add_uint32(Signatures_Tag_TAG_FLAGS, flags);
+
+    output_buffer[index++] = Signatures_Tag_TAG_REQUEST_HASH;
+    output_buffer[index++] = request_hash_length;
+    memcpy(output_buffer + index, request_hash, request_hash_length);
+    index += request_hash_length;
+
+    add_uint32(Signatures_Tag_TAG_FAULT, fault);
+
     output_buffer[index++] = Signatures_Tag_TAG_END;
 
     *output_length = index;
@@ -280,6 +316,7 @@ namespace TeslaBLE
       size_t input_length,
       const pb_byte_t* nonce,
       pb_byte_t* tag,
+      uint32_t counter,
       const pb_byte_t* request_hash,
       size_t request_hash_length,
       uint32_t flags,
@@ -296,16 +333,9 @@ namespace TeslaBLE
     // Construct AD buffer for response
     pb_byte_t ad_buffer[256];
     size_t ad_length;
-    int return_code = ConstructADBuffer(
-        Signatures_SignatureType_SIGNATURE_TYPE_AES_GCM_RESPONSE,
-        this->vin_.c_str(),
-        0,  // expires_at not used for responses
-        ad_buffer,
-        &ad_length,
-        flags,
-        request_hash,
-        request_hash_length,
-        fault);
+    int return_code = ConstructResponseADBuffer(
+        counter, flags, request_hash, request_hash_length, fault,
+        ad_buffer, sizeof(ad_buffer), &ad_length);
 
     if (return_code != 0) {
       LOG_ERROR("[DecryptResponse] Failed to construct AD buffer");
@@ -329,10 +359,14 @@ namespace TeslaBLE
       LOG_ERROR("[DecryptResponse] AES-GCM error: %d", return_code);
       return TeslaBLE_Status_E_ERROR_DECRYPT;
     }
-    // Responses were never checked against their tag, so it is unproven that the
-    // metadata above matches what the car signs. Report a mismatch once instead
-    // of dropping every response.
+    // Until v1.4.0 the tag was never compared, and then never matched. Report
+    // the first result of each kind so a log shows whether it matches on a car.
+    static bool match_reported = false;
     static bool mismatch_reported = false;
+    if (tag_matches && !match_reported) {
+      match_reported = true;
+      LOG_INFO("[DecryptResponse] Response tag verified");
+    }
     if (!tag_matches && !mismatch_reported) {
       mismatch_reported = true;
       LOG_WARNING("[DecryptResponse] Response tag does not match, using the response anyway (reported once)");

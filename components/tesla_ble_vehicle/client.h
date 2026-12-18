@@ -93,6 +93,7 @@ namespace TeslaBLE
         Signatures_SignatureData *signature_data,
         pb_size_t which_sub_sigData,       
         UniversalMessage_MessageFault_E signed_message_fault,
+        uint32_t flags,
         CarServer_Response *output);
 
     int buildSessionInfoRequestMessage(
